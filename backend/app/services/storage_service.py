@@ -1,117 +1,128 @@
 """
-Append-only storage helpers for participant and round data collection.
+Instructor-facing record queries and CSV exports, backed by the database.
+
+This module used to append JSONL files; records now live in the `accounts`,
+`round_results`, `negotiations` and `negotiation_messages` tables. Writing of
+records happens in app.db.repositories (record_round / record_negotiation);
+this module only reads and exports for instructors.
 """
 
 from __future__ import annotations
 
-from dataclasses import asdict, is_dataclass
-from datetime import datetime, timezone
 import csv
-from io import StringIO
 import json
-from pathlib import Path
-from threading import Lock
+from io import StringIO
 from typing import Any
-from uuid import uuid4
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.db.models import Account, GameSession, Negotiation, RoundResult
 
 
-STORAGE_DIR = Path("storage")
-PARTICIPANTS_PATH = STORAGE_DIR / "participants.jsonl"
-ROUNDS_PATH = STORAGE_DIR / "rounds.jsonl"
-CHAT_LOGS_PATH = STORAGE_DIR / "chat_logs.jsonl"
-
-_write_lock = Lock()
-
-
-def _now_iso() -> str:
-    return datetime.now(timezone.utc).isoformat()
+def _iso(value: Any) -> str | None:
+    if value is None:
+        return None
+    try:
+        return value.isoformat()
+    except AttributeError:
+        return str(value)
 
 
-def _json_default(value: Any) -> Any:
-    if is_dataclass(value):
-        return asdict(value)
-    if hasattr(value, "model_dump"):
-        return value.model_dump()
-    return str(value)
+def _participant_fields(account: Account | None) -> dict[str, Any]:
+    if account is None:
+        return {"name": None, "email": None, "student_id": None, "section": None}
+    return {
+        "name": account.name,
+        "email": account.email,
+        "student_id": account.student_id,
+        "section": account.section,
+    }
 
 
-def _append_jsonl(path: Path, record: dict[str, Any]) -> None:
-    STORAGE_DIR.mkdir(parents=True, exist_ok=True)
-    with _write_lock:
-        with path.open("a", encoding="utf-8") as f:
-            f.write(json.dumps(record, default=_json_default, sort_keys=True) + "\n")
+# ---------------------------------------------------------------------------
+# Readers
+# ---------------------------------------------------------------------------
+def list_participant_records(db: Session) -> list[dict[str, Any]]:
+    accounts = db.execute(select(Account).order_by(Account.created_at)).scalars().all()
+    return [{
+        "participant_id": a.id,
+        "name": a.name,
+        "email": a.email,
+        "student_id": a.student_id,
+        "section": a.section,
+        "role": a.role,
+        "created_at": _iso(a.created_at),
+    } for a in accounts]
 
 
-def _read_jsonl(path: Path) -> list[dict[str, Any]]:
-    if not path.exists():
-        return []
-
-    with _write_lock:
-        lines = path.read_text(encoding="utf-8").splitlines()
-
+def list_round_records(db: Session) -> list[dict[str, Any]]:
+    rows = db.execute(
+        select(RoundResult, GameSession, Account)
+        .join(GameSession, RoundResult.session_id == GameSession.id)
+        .outerjoin(Account, GameSession.account_id == Account.id)
+        .order_by(RoundResult.logged_at)
+    ).all()
     records = []
-    for line in lines:
-        if not line.strip():
-            continue
-        try:
-            records.append(json.loads(line))
-        except json.JSONDecodeError:
-            continue
+    for r, _session, account in rows:
+        records.append({
+            "logged_at": _iso(r.logged_at),
+            "participant_id": account.id if account else None,
+            "participant": _participant_fields(account),
+            "session_id": r.session_id,
+            "round_index": r.round_index,
+            "order_quantity": r.order_quantity,
+            "realized_demand": r.realized_demand,
+            "sales": r.sales,
+            "returns": r.returns,
+            "leftovers": r.leftovers,
+            "buyer_revenue": r.buyer_revenue,
+            "buyer_cost": r.buyer_cost,
+            "buyer_profit": r.buyer_profit,
+            "supplier_revenue": r.supplier_revenue,
+            "supplier_cost": r.supplier_cost,
+            "supplier_profit": r.supplier_profit,
+            "wholesale_price": r.wholesale_price,
+            "buyback_price": r.buyback_price,
+            "contract_length": r.contract_length,
+            "remaining_rounds": r.remaining_rounds,
+            "contract_type": r.contract_type,
+        })
     return records
 
 
-def get_participant_record(participant_id: str | None) -> dict[str, Any] | None:
-    if not participant_id or not PARTICIPANTS_PATH.exists():
-        return None
-
-    with _write_lock:
-        lines = PARTICIPANTS_PATH.read_text(encoding="utf-8").splitlines()
-
-    for line in reversed(lines):
-        if not line.strip():
-            continue
-        try:
-            record = json.loads(line)
-        except json.JSONDecodeError:
-            continue
-        if record.get("participant_id") == participant_id:
-            return record
-    return None
-
-
-def list_participant_records() -> list[dict[str, Any]]:
-    return _read_jsonl(PARTICIPANTS_PATH)
-
-
-def list_round_records() -> list[dict[str, Any]]:
-    participants_by_id = {
-        record.get("participant_id"): record
-        for record in list_participant_records()
-        if record.get("participant_id")
-    }
-    rounds = _read_jsonl(ROUNDS_PATH)
-    for record in rounds:
-        if not record.get("participant"):
-            record["participant"] = participants_by_id.get(record.get("participant_id"))
-    return rounds
+def list_chat_log_records(db: Session) -> list[dict[str, Any]]:
+    rows = db.execute(
+        select(Negotiation, GameSession, Account)
+        .join(GameSession, Negotiation.session_id == GameSession.id)
+        .outerjoin(Account, GameSession.account_id == Account.id)
+        .order_by(Negotiation.logged_at)
+    ).all()
+    records = []
+    for neg, _session, account in rows:
+        messages = [{"role": m.role, "content": m.content} for m in neg.messages]
+        records.append({
+            "logged_at": _iso(neg.logged_at),
+            "participant_id": account.id if account else None,
+            "participant": _participant_fields(account),
+            "session_id": neg.session_id,
+            "final_decision": neg.final_decision,
+            "start_time": neg.start_time,
+            "end_time": neg.end_time,
+            "chat_messages": messages,
+            "final_contract": {
+                "wholesale_price": neg.final_wholesale_price,
+                "buyback_price": neg.final_buyback_price,
+                "length": neg.final_length,
+                "contract_type": neg.final_contract_type,
+            } if neg.final_wholesale_price is not None else None,
+        })
+    return records
 
 
-def list_chat_log_records() -> list[dict[str, Any]]:
-    participants_by_id = {
-        record.get("participant_id"): record
-        for record in list_participant_records()
-        if record.get("participant_id")
-    }
-    chat_logs = _read_jsonl(CHAT_LOGS_PATH)
-    for record in chat_logs:
-        if not record.get("participant"):
-            record["participant"] = participants_by_id.get(record.get("participant_id"))
-    return chat_logs
-
-
-def get_records_summary(limit: int = 25) -> dict[str, Any]:
-    participants = list_participant_records()
-    rounds = list_round_records()
+def get_records_summary(db: Session, limit: int = 25) -> dict[str, Any]:
+    participants = list_participant_records(db)
+    rounds = list_round_records(db)
     return {
         "participant_count": len(participants),
         "round_count": len(rounds),
@@ -120,6 +131,9 @@ def get_records_summary(limit: int = 25) -> dict[str, Any]:
     }
 
 
+# ---------------------------------------------------------------------------
+# CSV exports
+# ---------------------------------------------------------------------------
 def _csv_response(rows: list[dict[str, Any]], fields: list[str]) -> str:
     output = StringIO()
     writer = csv.DictWriter(output, fieldnames=fields, extrasaction="ignore")
@@ -129,19 +143,17 @@ def _csv_response(rows: list[dict[str, Any]], fields: list[str]) -> str:
     return output.getvalue()
 
 
-def participants_csv() -> str:
+def participants_csv(db: Session) -> str:
     return _csv_response(
-        list_participant_records(),
-        ["participant_id", "name", "email", "student_id", "section", "created_at"],
+        list_participant_records(db),
+        ["participant_id", "name", "email", "student_id", "section", "role", "created_at"],
     )
 
 
-def rounds_csv() -> str:
+def rounds_csv(db: Session) -> str:
     rows = []
-    for record in list_round_records():
+    for record in list_round_records(db):
         participant = record.get("participant") or {}
-        round_data = record.get("round") or {}
-        round_output = record.get("round_output") or {}
         rows.append({
             "logged_at": record.get("logged_at"),
             "participant_id": record.get("participant_id"),
@@ -150,23 +162,23 @@ def rounds_csv() -> str:
             "student_id": participant.get("student_id"),
             "section": participant.get("section"),
             "session_id": record.get("session_id"),
-            "round_index": round_data.get("round_index"),
-            "order_quantity": round_data.get("order_quantity"),
-            "realized_demand": round_data.get("realized_demand"),
-            "sales": round_output.get("sales"),
-            "returns": round_output.get("returns"),
-            "leftovers": round_output.get("leftovers"),
-            "buyer_revenue": round_data.get("buyer_revenue"),
-            "buyer_cost": round_data.get("buyer_cost"),
-            "buyer_profit": round_data.get("buyer_profit"),
-            "supplier_revenue": round_data.get("supplier_revenue"),
-            "supplier_cost": round_data.get("supplier_cost"),
-            "supplier_profit": round_data.get("supplier_profit"),
-            "wholesale_price": round_data.get("wholesale_price"),
-            "buyback_price": round_data.get("buyback_price"),
-            "contract_length": round_data.get("contract_length"),
-            "remaining_rounds": round_data.get("remaining_rounds"),
-            "contract_type": round_data.get("contract_type"),
+            "round_index": record.get("round_index"),
+            "order_quantity": record.get("order_quantity"),
+            "realized_demand": record.get("realized_demand"),
+            "sales": record.get("sales"),
+            "returns": record.get("returns"),
+            "leftovers": record.get("leftovers"),
+            "buyer_revenue": record.get("buyer_revenue"),
+            "buyer_cost": record.get("buyer_cost"),
+            "buyer_profit": record.get("buyer_profit"),
+            "supplier_revenue": record.get("supplier_revenue"),
+            "supplier_cost": record.get("supplier_cost"),
+            "supplier_profit": record.get("supplier_profit"),
+            "wholesale_price": record.get("wholesale_price"),
+            "buyback_price": record.get("buyback_price"),
+            "contract_length": record.get("contract_length"),
+            "remaining_rounds": record.get("remaining_rounds"),
+            "contract_type": record.get("contract_type"),
         })
     return _csv_response(
         rows,
@@ -180,9 +192,9 @@ def rounds_csv() -> str:
     )
 
 
-def chat_logs_csv() -> str:
+def chat_logs_csv(db: Session) -> str:
     rows = []
-    for record in list_chat_log_records():
+    for record in list_chat_log_records(db):
         participant = record.get("participant") or {}
         final_contract = record.get("final_contract") or {}
         chat_messages = record.get("chat_messages") or []
@@ -207,7 +219,7 @@ def chat_logs_csv() -> str:
             "contract_length": final_contract.get("length"),
             "contract_type": final_contract.get("contract_type"),
             "chat_transcript": transcript,
-            "chat_messages_json": json.dumps(chat_messages, default=_json_default),
+            "chat_messages_json": json.dumps(chat_messages),
         })
     return _csv_response(
         rows,
@@ -218,63 +230,3 @@ def chat_logs_csv() -> str:
             "chat_transcript", "chat_messages_json",
         ],
     )
-
-
-def create_participant_record(
-    *,
-    name: str,
-    email: str | None = None,
-    student_id: str | None = None,
-    section: str | None = None,
-) -> dict[str, Any]:
-    participant_id = str(uuid4())
-    record = {
-        "participant_id": participant_id,
-        "name": name.strip(),
-        "email": email.strip() if email else None,
-        "student_id": student_id.strip() if student_id else None,
-        "section": section.strip() if section else None,
-        "created_at": _now_iso(),
-    }
-    _append_jsonl(PARTICIPANTS_PATH, record)
-    return record
-
-
-def log_round_record(
-    *,
-    participant_id: str | None,
-    session_id: str,
-    round_summary: Any,
-    round_output: Any,
-) -> None:
-    participant = get_participant_record(participant_id)
-    record = {
-        "logged_at": _now_iso(),
-        "participant_id": participant_id,
-        "participant": participant,
-        "session_id": session_id,
-        "round": round_summary,
-        "round_output": round_output,
-    }
-    _append_jsonl(ROUNDS_PATH, record)
-
-
-def log_chat_record(
-    *,
-    participant_id: str | None,
-    session_id: str,
-    negotiation_record: dict[str, Any],
-) -> None:
-    participant = get_participant_record(participant_id)
-    record = {
-        "logged_at": _now_iso(),
-        "participant_id": participant_id,
-        "participant": participant,
-        "session_id": session_id,
-        "chat_messages": negotiation_record.get("chat_messages") or [],
-        "final_decision": negotiation_record.get("final_decision"),
-        "final_contract": negotiation_record.get("final_contract"),
-        "start_time": negotiation_record.get("start_time"),
-        "end_time": negotiation_record.get("end_time"),
-    }
-    _append_jsonl(CHAT_LOGS_PATH, record)

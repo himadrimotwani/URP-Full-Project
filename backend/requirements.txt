@@ -2,5 +2,18 @@ fastapi==0.115.0
 uvicorn[standard]==0.30.0
 openai>=1.0.0
 python-dotenv>=1.0.0
+
+# Database layer (Phase 0+)
+SQLAlchemy>=2.0,<2.1
+psycopg[binary]>=3.1
+alembic>=1.13
+
+# Settings
+pydantic-settings>=2.0
+
+# Auth
+passlib[bcrypt]>=1.7
+PyJWT>=2.8
+
 #scipy==1.13.1 maybe
 #

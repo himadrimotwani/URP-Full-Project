@@ -12,6 +12,7 @@ from app.services.ai_service import clean_ai_response, openai_client, deepseek_c
 def supplier_evaluate_contract(
     proposed: Contract,
     personality: str | None,
+    params: EconomicParams | None = None,
 ) -> tuple[str, str, Contract | None]:
     """
     Evaluates a contract proposal from the student using AI.
@@ -36,9 +37,12 @@ def supplier_evaluate_contract(
         Called when student submits an initial contract proposal.
         Part of the educational negotiation system that teaches contract terms and negotiation.
         Counteroffers are intentionally not provided here - they emerge from chat discussions.
+        `params` is the game's snapshotted economic params; falls back to the
+        current global params when not supplied (legacy / standalone use).
     """
-    params = get_current_params()
-    
+    if params is None:
+        params = get_current_params()
+
     # Basic validation - reject invalid contracts immediately
     if proposed.buyback_price >= proposed.wholesale_price:
         return (

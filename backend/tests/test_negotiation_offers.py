@@ -1,4 +1,9 @@
-"""Run from backend with: python -m unittest discover -s tests -v."""
+"""Run from backend with: python -m unittest discover -s tests -t . -v.
+
+Ported to the database-backed architecture: state is loaded from the DB rather
+than an in-memory SESSIONS dict, and per-session serialization is provided by
+repositories.session_lock.
+"""
 
 import json
 import unittest
@@ -12,7 +17,11 @@ from fastapi.testclient import TestClient
 
 from app.routes import negotiation
 from app.services import ai_service
-from simulation.core import Contract, GameState
+from app.db import repositories as repo
+from app.db.session import SessionLocal
+from simulation.core import Contract
+
+from tests._db import count_negotiations, reset_db, seed_game_session
 
 
 def contract(price=30):
@@ -21,20 +30,15 @@ def contract(price=30):
 
 class NegotiationOfferTests(unittest.TestCase):
     def setUp(self):
-        self.state = GameState(
-            round_number=1,
-            total_rounds=10,
-            contract=Contract(0, 0, 0, remaining_rounds=0),
-            cumulative_buyer_profit=0,
-            cumulative_supplier_profit=0,
-            historical_demands=[100],
-            initial_contract_type="buyback",
-        )
-        self.enterContext(patch.dict(negotiation.SESSIONS, {"test": self.state}))
-        self.log = self.enterContext(patch.object(negotiation, "log_chat_record"))
+        reset_db()
+        seed_game_session("test")
         app = FastAPI()
         app.include_router(negotiation.router)
         self.client = self.enterContext(TestClient(app))
+
+    def load(self):
+        with SessionLocal() as db:
+            return repo.load_game_state(db, "test")
 
     def chat(self, draft, message="Let's revise the wholesale price to $25."):
         with patch.object(negotiation, "generate_chat_response", return_value={
@@ -56,10 +60,10 @@ class NegotiationOfferTests(unittest.TestCase):
         revised = self.chat(None)
         self.assertIsNone(revised["negotiation_draft_contract"])
         self.assertIsNone(revised["offer_version"])
-        self.assertIsNone(self.state.negotiation_draft_contract)
+        self.assertIsNone(self.load().negotiation_draft_contract)
         self.assertEqual(self.decide(first["offer_version"]).status_code, 409)
-        self.assertEqual(self.state.contract.remaining_rounds, 0)
-        self.log.assert_not_called()
+        self.assertEqual(self.load().contract.remaining_rounds, 0)
+        self.assertEqual(count_negotiations(), 0)
 
     def test_revised_offer_requires_its_own_version_and_activates_twenty_five(self):
         first = self.chat(contract())
@@ -68,14 +72,15 @@ class NegotiationOfferTests(unittest.TestCase):
         # Neither a stale acceptance nor a stale rejection may mutate the new offer.
         for accept in (True, False):
             self.assertEqual(self.decide(first["offer_version"], accept).status_code, 409)
-            self.assertEqual(self.state.negotiation_draft_contract.wholesale_price, 25)
+            self.assertEqual(self.load().negotiation_draft_contract.wholesale_price, 25)
         accepted = self.decide(revised["offer_version"])
         self.assertEqual(accepted.status_code, 200, accepted.text)
         self.assertEqual(accepted.json()["state"]["contract"]["wholesale_price"], 25)
-        self.assertEqual(self.state.contract.remaining_rounds, 3)
-        self.assertIsNone(self.state.negotiation_draft_contract)
-        self.assertEqual(self.state.negotiation_history[-1]["final_contract"].wholesale_price, 25)
-        self.log.assert_called_once()
+        st = self.load()
+        self.assertEqual(st.contract.remaining_rounds, 3)
+        self.assertIsNone(st.negotiation_draft_contract)
+        self.assertEqual(st.negotiation_history[-1]["final_contract"].wholesale_price, 25)
+        self.assertEqual(count_negotiations(), 1)
         self.assertEqual(self.decide(revised["offer_version"]).status_code, 400)
 
     def test_offer_version_is_required_and_strict(self):
@@ -86,7 +91,7 @@ class NegotiationOfferTests(unittest.TestCase):
                 "session_id": "test", "accept": True, **extra,
             })
             self.assertEqual(response.status_code, 422, response.text)
-        self.assertEqual(self.state.contract.remaining_rounds, 0)
+        self.assertEqual(self.load().contract.remaining_rounds, 0)
 
     def test_rejection_withdraws_offer_and_does_not_reuse_version(self):
         first = self.chat(contract())
@@ -124,7 +129,8 @@ class NegotiationOfferTests(unittest.TestCase):
         generating, release, accepting = Event(), Event(), Event()
 
         def generate(*args):
-            self.assertIsNone(self.state.negotiation_draft_contract)
+            # The handler withdraws the previous offer before calling the AI.
+            self.assertIsNone(args[2].negotiation_draft_contract)
             generating.set()
             if not release.wait(5):
                 raise AssertionError("Test did not release the supplier response")
@@ -147,8 +153,9 @@ class NegotiationOfferTests(unittest.TestCase):
                     release.set()
                 self.assertEqual(chat.result(timeout=5).status_code, 200)
                 self.assertEqual(decision.result(timeout=5).status_code, 409)
-        self.assertEqual(self.state.contract.remaining_rounds, 0)
-        self.assertEqual(self.state.negotiation_draft_contract.wholesale_price, 25)
+        st = self.load()
+        self.assertEqual(st.contract.remaining_rounds, 0)
+        self.assertEqual(st.negotiation_draft_contract.wholesale_price, 25)
 
 
 class SupplierDraftTests(unittest.TestCase):

@@ -416,6 +416,15 @@ class GameState:
     #BOT ADDITION
     personality: str | None = None
 
+    # Per-game SETTINGS SNAPSHOT (captured at game start so later instructor
+    # edits never change a game already underway). `economic_params` is an
+    # EconomicParams; `negotiation_config` is a plain dict mirroring
+    # NegotiationConfigData (contract_types_available, length_min, length_max,
+    # system_prompt_template, example_dialog). Both may be None for legacy /
+    # standalone use, in which case the current global config is used.
+    economic_params: "EconomicParams | None" = None
+    negotiation_config: Dict[str, Any] | None = None
+
     # Storage for completed negotiations (for logging and analysis)
     negotiation_history: List[Dict[str, Any]] = field(default_factory=list)
 
@@ -446,7 +455,11 @@ class GameState:
 # Simulation Functions
 # ================================
 
-def simulate_round(contract: Contract, round_input: RoundInput) -> RoundOutput:
+def simulate_round(
+    contract: Contract,
+    round_input: RoundInput,
+    params: "EconomicParams | None" = None,
+) -> RoundOutput:
     """
     Simulates one round of the supply chain game under a given contract.
 
@@ -477,8 +490,12 @@ def simulate_round(contract: Contract, round_input: RoundInput) -> RoundOutput:
         Called by simulate_game_round() for each order placed.
         Supports buyback contracts only.
         All economic calculations happen here based on contract terms.
+        `params` defaults to the current global parameters, but callers
+        (e.g. simulate_game_round) pass the game's snapshotted params so that
+        instructor edits never affect a game already underway.
     """
-    params = get_current_params()
+    if params is None:
+        params = get_current_params()
     Q = round_input.order_quantity
     D = round_input.realized_demand
 
@@ -645,8 +662,9 @@ def simulate_game_round(state: GameState, order_quantity: int) -> tuple[RoundOut
     # Package round input
     round_input = RoundInput(order_quantity=order_quantity, realized_demand=D)
 
-    # Run the round simulation
-    round_output = simulate_round(state.contract, round_input)
+    # Run the round simulation using this game's snapshotted economic params
+    # (falls back to the current global params when no snapshot is present).
+    round_output = simulate_round(state.contract, round_input, state.economic_params)
 
     # Update cumulative profits
     state.cumulative_buyer_profit += round_output.buyer_profit

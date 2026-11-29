@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Fashion Supply Chain</title>
-    <link rel="stylesheet" href="style.css?v=20260606-ui-refresh" />
+    <link rel="stylesheet" href="style.css?v=20261129-logout" />
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
 </head>
 
@@ -12,18 +12,38 @@
     <section id="login-screen" class="login-screen">
         <form id="login-form" class="login-panel">
             <div class="login-kicker">Fashion Supply Chain</div>
-            <h1>Login</h1>
+            <h1 id="login-title">Create account</h1>
             <div class="login-grid">
-                <div class="form-field">
+                <div class="form-field" id="field-name">
                     <label>Full Name</label>
-                    <input type="text" id="login-name" autocomplete="name" required>
+                    <input type="text" id="login-name" autocomplete="name">
                 </div>
-                <div class="form-field">
+                <div class="form-field" id="field-identifier" style="display:none;">
+                    <label>Email or Student ID</label>
+                    <input type="text" id="login-identifier" autocomplete="username">
+                </div>
+                <div class="form-field" id="field-email">
                     <label>Email</label>
                     <input type="email" id="login-email" autocomplete="email">
                 </div>
+                <div class="form-field" id="field-student-id">
+                    <label>Student ID</label>
+                    <input type="text" id="login-student-id" autocomplete="off">
+                </div>
+                <div class="form-field" id="field-section">
+                    <label>Section</label>
+                    <input type="text" id="login-section" autocomplete="off">
+                </div>
+                <div class="form-field">
+                    <label>Password</label>
+                    <input type="password" id="login-password" autocomplete="current-password">
+                </div>
             </div>
-            <button type="submit" id="login-submit-btn">Enter Game</button>
+            <button type="submit" id="login-submit-btn">Create account &amp; enter</button>
+            <p class="login-switch">
+                <span id="login-switch-text">Already have an account?</span>
+                <a href="#" id="login-switch-link">Log in</a>
+            </p>
             <p id="login-error" class="login-error"></p>
         </form>
     </section>
@@ -41,6 +61,8 @@
         </div>
 
         <div class="tab-bar-right">
+            <span class="account-name" id="account-name"></span>
+            <button class="logout-btn" id="logout-btn" title="Log out">Log out</button>
             <div class="notification-dropdown">
                 <button class="notification-btn" id="notification-dropdown-btn">
                     🔔
@@ -408,6 +430,6 @@
         </section>
     </div>
 
-    <script src="main.js?v=20260620-supply-chain-profit"></script>
+    <script src="main.js?v=20261129-logout"></script>
 </body>
 </html>
