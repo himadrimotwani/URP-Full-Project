@@ -38,6 +38,15 @@ from app.db.session import get_db
 router = APIRouter()
 
 
+def _msg(role: str, content: str) -> dict:
+    """Build a chat message stamped with its send time (ISO-8601).
+
+    The timestamp flows through `negotiation_chat_history` into the
+    `negotiation_messages.timestamp` column when the negotiation is recorded.
+    """
+    return {"role": role, "content": content, "timestamp": datetime.now().isoformat()}
+
+
 def _neg_config(state, db: Session) -> dict:
     return state.negotiation_config or config_store.get_negotiation_config_dict(db)
 
@@ -132,7 +141,7 @@ def negotiate(request: NegotiateRequest, db: Session = Depends(get_db)) -> Negot
                 state.negotiation_draft_contract = counter_contract
 
         elif decision == "reject":
-            state.negotiation_chat_history.append({"role": "supplier", "content": ai_message})
+            state.negotiation_chat_history.append(_msg("supplier", ai_message))
 
         else:
             raise HTTPException(status_code=500, detail="Invalid supplier decision")
@@ -179,7 +188,7 @@ def negotiation_chat(request: NegotiationChatRequest, db: Session = Depends(get_
         state.negotiation_draft_contract = None
         state.negotiation_offer_version += 1
 
-        state.negotiation_chat_history.append({"role": "student", "content": request.message})
+        state.negotiation_chat_history.append(_msg("student", request.message))
 
         initial_contract_type = state.initial_contract_type or "buyback"
         supplier_response = generate_chat_response(
@@ -190,7 +199,7 @@ def negotiation_chat(request: NegotiationChatRequest, db: Session = Depends(get_
         )
 
         state.negotiation_chat_history.append(
-            {"role": "supplier", "content": supplier_response["message"]}
+            _msg("supplier", supplier_response["message"])
         )
 
         state.negotiation_draft_contract = supplier_response.get("draft_contract")
@@ -239,7 +248,7 @@ def accept_counter(request: AcceptCounterRequest, db: Session = Depends(get_db))
 
         if request.accept:
             state.negotiation_chat_history.append(
-                {"role": "student", "content": "I accept the counteroffer."}
+                _msg("student", "I accept the counteroffer.")
             )
             negotiation_record = {
                 "chat_messages": list(state.negotiation_chat_history),
@@ -259,10 +268,10 @@ def accept_counter(request: AcceptCounterRequest, db: Session = Depends(get_db))
             decision = "accept"
         else:
             if state.negotiation_draft_contract:
-                state.negotiation_chat_history.append({
-                    "role": "student",
-                    "content": "I've rejected the previous counteroffer. Let's continue discussing terms.",
-                })
+                state.negotiation_chat_history.append(_msg(
+                    "student",
+                    "I've rejected the previous counteroffer. Let's continue discussing terms.",
+                ))
             state.negotiation_draft_contract = None
             decision = "reject"
 
