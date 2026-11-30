@@ -56,10 +56,14 @@ def register(request: RegisterRequest, db: Session = Depends(get_db)) -> AuthRes
         if existing is not None:
             raise HTTPException(status_code=409, detail="An account with that email or student ID already exists.")
 
-    # Role: instructor only if the correct code is supplied, or the email is
-    # in the configured instructor allow-list.
+   
+    # Role: admin if admin_access_code matches; instructor if instructor_code
+    # matches or email is in the instructor allow-list; otherwise student.
     role = "student"
-    if request.instructor_code and settings.instructor_access_code and request.instructor_code == settings.instructor_access_code:
+    code = (request.instructor_code or "").strip()
+    if code and settings.admin_access_code and code == settings.admin_access_code:
+        role = "admin"
+    elif code and settings.instructor_access_code and code == settings.instructor_access_code:
         role = "instructor"
     elif email and email in settings.instructor_email_set():
         role = "instructor"

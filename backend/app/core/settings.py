@@ -49,6 +49,7 @@ class Settings(BaseSettings):
     # Legacy shared instructor code. Still honoured (for a transition period)
     # by the records/config endpoints in addition to instructor accounts.
     instructor_access_code: str | None = None
+    admin_access_code: str | None = None
 
     # Bootstrap: an email that, if it registers, is granted the instructor role.
     # Comma-separated list is supported.
