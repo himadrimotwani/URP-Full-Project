@@ -13,6 +13,11 @@ from app.db.session import get_db
 from app.auth.security import decode_access_token
 
 
+ROLE_RANK: dict[str, int] = {
+    "student": 1,
+    "instructor": 2,
+    "admin": 3,
+}
 def _account_from_token(db: Session, authorization: str | None) -> Account | None:
     if not authorization or not authorization.lower().startswith("bearer "):
         return None
@@ -45,25 +50,40 @@ def current_account(
     return account
 
 
+
+
 def require_instructor(
     db: Session = Depends(get_db),
     authorization: str | None = Header(default=None),
     x_instructor_code: str | None = Header(default=None),
     code: str | None = Query(default=None),
 ) -> Account | None:
-    """Allow either an instructor-role account OR the legacy shared code.
-
-    The legacy `INSTRUCTOR_ACCESS_CODE` (via `X-Instructor-Code` header or
-    `?code=`) is kept during the transition to accounts; returns the account
-    when one is present, else None (code-only access).
-    """
+    """Allow instructor or admin accounts, or a valid instructor/admin code."""
     account = _account_from_token(db, authorization)
-    if account is not None and account.role == "instructor":
+    if account is not None and ROLE_RANK.get(account.role, 0) >= ROLE_RANK["instructor"]:
         return account
 
-    expected = settings.instructor_access_code
     supplied = x_instructor_code or code
-    if expected and supplied == expected:
-        return account  # may be None (code-only instructor access)
+    valid_codes = {c for c in (settings.instructor_access_code, settings.admin_access_code) if c}
+    if supplied and supplied in valid_codes:
+        return account
 
     raise HTTPException(status_code=403, detail="Instructor access required.")
+
+
+def require_admin(
+    db: Session = Depends(get_db),
+    authorization: str | None = Header(default=None),
+    x_admin_code: str | None = Header(default=None),
+    code: str | None = Query(default=None),
+) -> Account | None:
+    """Allow only admin accounts or a valid admin access code."""
+    account = _account_from_token(db, authorization)
+    if account is not None and account.role == "admin":
+        return account
+
+    supplied = x_admin_code or code
+    if settings.admin_access_code and supplied == settings.admin_access_code:
+        return account
+
+    raise HTTPException(status_code=403, detail="Admin access required.")

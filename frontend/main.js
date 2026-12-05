@@ -54,6 +54,7 @@ document.addEventListener("DOMContentLoaded", () => {
             localStorage.setItem("fsp_account", JSON.stringify(acct));
         } catch { /* ignore storage errors */ }
         refreshAccountDisplay();
+        applyRolePermissions();
     }
 
     // Clear the cached token/account and send the user back to the login screen.
@@ -67,6 +68,7 @@ document.addEventListener("DOMContentLoaded", () => {
             localStorage.removeItem("fsp_account");
         } catch { /* ignore storage errors */ }
         refreshAccountDisplay();
+        applyRolePermissions();
     }
 
     function logout() {
@@ -81,6 +83,43 @@ document.addEventListener("DOMContentLoaded", () => {
     function refreshAccountDisplay() {
         const el = document.getElementById("account-name");
         if (el) el.textContent = participantName ? `Signed in as ${participantName}` : "";
+    }
+
+    const ROLE_ALLOWED_TABS = {
+        student: ["student"],
+        instructor: ["student", "instructor"],
+        admin: ["student", "instructor", "debug"],
+    };
+
+    function getAllowedTabs() {
+        const role = (account && account.role) || "student";
+        return ROLE_ALLOWED_TABS[role] || ROLE_ALLOWED_TABS.student;
+    }
+
+    function applyRolePermissions() {
+        const allowed = getAllowedTabs();
+        const tabButtons = document.querySelectorAll(".tab-btn");
+        const tabContents = document.querySelectorAll(".tab-content");
+
+        tabButtons.forEach((btn) => {
+            const tabName = btn.dataset.tab;
+            const canSee = allowed.includes(tabName);
+            btn.style.display = canSee ? "" : "none";
+            if (!canSee) {
+                btn.classList.remove("active");
+            }
+        });
+
+        const activeBtn = document.querySelector(".tab-btn.active");
+        const activeTab = activeBtn ? activeBtn.dataset.tab : null;
+        if (!activeTab || !allowed.includes(activeTab)) {
+            const fallbackTab = allowed[0] || "student";
+            tabContents.forEach((c) => c.classList.remove("active"));
+            const fallbackBtn = document.querySelector(`.tab-btn[data-tab="${fallbackTab}"]`);
+            const fallbackContent = document.getElementById(`${fallbackTab}-tab`);
+            if (fallbackBtn) fallbackBtn.classList.add("active");
+            if (fallbackContent) fallbackContent.classList.add("active");
+        }
     }
 
     function authHeaders() {
@@ -150,6 +189,7 @@ document.addEventListener("DOMContentLoaded", () => {
         show(document.getElementById("field-student-id"), registering);
         show(document.getElementById("field-section"), registering);
         show(document.getElementById("field-identifier"), !registering);
+        show(document.getElementById("field-access-code"), registering);
 
         if (loginTitleEl) loginTitleEl.textContent = registering ? "Create account" : "Log in";
         if (loginSubmitBtn) loginSubmitBtn.textContent = registering ? "Create account & enter" : "Log in";
@@ -203,6 +243,7 @@ document.addEventListener("DOMContentLoaded", () => {
                     if (loginErrorEl) loginErrorEl.textContent = "Enter an email or a student ID.";
                     return;
                 }
+                const accessCode = (document.getElementById("login-access-code")?.value || "").trim();
                 url = `${BASE_URL}/auth/register`;
                 body = {
                     name,
@@ -210,6 +251,7 @@ document.addEventListener("DOMContentLoaded", () => {
                     student_id: studentId || null,
                     section: (loginSectionInput?.value || "").trim() || null,
                     password,
+                    instructor_code: accessCode || null,
                 };
             } else {
                 const identifier = (loginIdentifierInput?.value || "").trim();
@@ -262,15 +304,18 @@ document.addEventListener("DOMContentLoaded", () => {
         const tabButtons = document.querySelectorAll(".tab-btn");
         const tabContents = document.querySelectorAll(".tab-content");
 
-        tabButtons.forEach(btn => {
+        tabButtons.forEach((btn) => {
             btn.addEventListener("click", () => {
                 const targetTab = btn.dataset.tab;
+                if (!getAllowedTabs().includes(targetTab)) {
+                    addNotification("You do not have access to that tab.", "error");
+                    applyRolePermissions();
+                    return;
+                }
 
-                // Remove active class from all tabs and contents
-                tabButtons.forEach(b => b.classList.remove("active"));
-                tabContents.forEach(c => c.classList.remove("active"));
+                tabButtons.forEach((b) => b.classList.remove("active"));
+                tabContents.forEach((c) => c.classList.remove("active"));
 
-                // Add active class to clicked tab and corresponding content
                 btn.classList.add("active");
                 const targetContent = document.getElementById(`${targetTab}-tab`);
                 if (targetContent) {
@@ -278,6 +323,8 @@ document.addEventListener("DOMContentLoaded", () => {
                 }
             });
         });
+
+        applyRolePermissions();
     }
 
     /**
@@ -2585,4 +2632,14 @@ document.addEventListener("DOMContentLoaded", () => {
     // Additional UX enhancements
     initConditionalNegotiationFields();
     initLoadingIndicators();
+    applyRolePermissions();
+    if (authToken) {
+        fetchJsonWithDetail(`${BASE_URL}/auth/me`)
+            .then((meData) => {
+                if (meData && meData.id) {
+                    setAuth(authToken, meData);
+                }
+            })
+            .catch(() => { /* fetchJsonWithDetail already handles 401 */ });
+    }
 });
