@@ -37,8 +37,55 @@ document.addEventListener("DOMContentLoaded", () => {
         window.location.hostname === "127.0.0.1" ||
         window.location.hostname === "localhost";
     const BASE_URL = isLocalFrontend ? "http://127.0.0.1:8000/api" : "/api";
-    let participantId = sessionStorage.getItem("fsp_participant_id") || null;
-    let participantName = sessionStorage.getItem("fsp_participant_name") || "";
+    // Auth: persistent token (survives tab close) + cached account info.
+    let authToken = localStorage.getItem("fsp_token") || null;
+    let account = null;
+    try { account = JSON.parse(localStorage.getItem("fsp_account") || "null"); } catch { account = null; }
+    let participantId = account ? account.id : null;
+    let participantName = account ? account.name : "";
+
+    function setAuth(token, acct) {
+        authToken = token;
+        account = acct;
+        participantId = acct ? acct.id : null;
+        participantName = acct ? acct.name : "";
+        try {
+            localStorage.setItem("fsp_token", token);
+            localStorage.setItem("fsp_account", JSON.stringify(acct));
+        } catch { /* ignore storage errors */ }
+        refreshAccountDisplay();
+    }
+
+    // Clear the cached token/account and send the user back to the login screen.
+    function clearAuth() {
+        authToken = null;
+        account = null;
+        participantId = null;
+        participantName = "";
+        try {
+            localStorage.removeItem("fsp_token");
+            localStorage.removeItem("fsp_account");
+        } catch { /* ignore storage errors */ }
+        refreshAccountDisplay();
+    }
+
+    function logout() {
+        clearAuth();
+        document.body.classList.add("app-locked");
+        if (loginScreenEl) loginScreenEl.classList.remove("hidden-section");
+        loginMode = "login";
+        applyLoginMode();
+    }
+
+    // Show the signed-in user's name next to the Log out button.
+    function refreshAccountDisplay() {
+        const el = document.getElementById("account-name");
+        if (el) el.textContent = participantName ? `Signed in as ${participantName}` : "";
+    }
+
+    function authHeaders() {
+        return authToken ? { Authorization: `Bearer ${authToken}` } : {};
+    }
 
     // ================================
     // DOM Element References
@@ -47,8 +94,16 @@ document.addEventListener("DOMContentLoaded", () => {
     const loginFormEl = document.getElementById("login-form");
     const loginNameInput = document.getElementById("login-name");
     const loginEmailInput = document.getElementById("login-email");
+    const loginStudentIdInput = document.getElementById("login-student-id");
+    const loginSectionInput = document.getElementById("login-section");
+    const loginPasswordInput = document.getElementById("login-password");
+    const loginIdentifierInput = document.getElementById("login-identifier");
     const loginErrorEl = document.getElementById("login-error");
     const loginSubmitBtn = document.getElementById("login-submit-btn");
+    const loginTitleEl = document.getElementById("login-title");
+    const loginSwitchTextEl = document.getElementById("login-switch-text");
+    const loginSwitchLinkEl = document.getElementById("login-switch-link");
+    let loginMode = "register"; // "register" | "login"
 
     // Navigation and UI elements
     const notificationListEl = document.getElementById("notification-list");
@@ -87,8 +142,28 @@ document.addEventListener("DOMContentLoaded", () => {
         }
     }
 
+    function applyLoginMode() {
+        const registering = loginMode === "register";
+        const show = (el, visible) => { if (el) el.style.display = visible ? "" : "none"; };
+        show(document.getElementById("field-name"), registering);
+        show(document.getElementById("field-email"), registering);
+        show(document.getElementById("field-student-id"), registering);
+        show(document.getElementById("field-section"), registering);
+        show(document.getElementById("field-identifier"), !registering);
+
+        if (loginTitleEl) loginTitleEl.textContent = registering ? "Create account" : "Log in";
+        if (loginSubmitBtn) loginSubmitBtn.textContent = registering ? "Create account & enter" : "Log in";
+        if (loginSwitchTextEl) loginSwitchTextEl.textContent = registering ? "Already have an account?" : "Need an account?";
+        if (loginSwitchLinkEl) loginSwitchLinkEl.textContent = registering ? "Log in" : "Register";
+        if (loginErrorEl) loginErrorEl.textContent = "";
+    }
+
     function initLoginSection() {
-        if (participantId) {
+        const logoutBtn = document.getElementById("logout-btn");
+        if (logoutBtn) logoutBtn.addEventListener("click", logout);
+
+        if (authToken && participantId) {
+            refreshAccountDisplay();
             unlockApp();
             return;
         }
@@ -96,47 +171,81 @@ document.addEventListener("DOMContentLoaded", () => {
         document.body.classList.add("app-locked");
         if (!loginFormEl) return;
 
+        applyLoginMode();
+
+        if (loginSwitchLinkEl) {
+            loginSwitchLinkEl.addEventListener("click", (e) => {
+                e.preventDefault();
+                loginMode = loginMode === "register" ? "login" : "register";
+                applyLoginMode();
+            });
+        }
+
         loginFormEl.addEventListener("submit", async (e) => {
             e.preventDefault();
 
-            const name = (loginNameInput?.value || "").trim();
-            if (!name) {
-                if (loginErrorEl) loginErrorEl.textContent = "Please enter your name.";
+            const password = (loginPasswordInput?.value || "");
+            if (!password || password.length < 6) {
+                if (loginErrorEl) loginErrorEl.textContent = "Password must be at least 6 characters.";
                 return;
+            }
+
+            let url, body;
+            if (loginMode === "register") {
+                const name = (loginNameInput?.value || "").trim();
+                const email = (loginEmailInput?.value || "").trim();
+                const studentId = (loginStudentIdInput?.value || "").trim();
+                if (!name) {
+                    if (loginErrorEl) loginErrorEl.textContent = "Please enter your name.";
+                    return;
+                }
+                if (!email && !studentId) {
+                    if (loginErrorEl) loginErrorEl.textContent = "Enter an email or a student ID.";
+                    return;
+                }
+                url = `${BASE_URL}/auth/register`;
+                body = {
+                    name,
+                    email: email || null,
+                    student_id: studentId || null,
+                    section: (loginSectionInput?.value || "").trim() || null,
+                    password,
+                };
+            } else {
+                const identifier = (loginIdentifierInput?.value || "").trim();
+                if (!identifier) {
+                    if (loginErrorEl) loginErrorEl.textContent = "Enter your email or student ID.";
+                    return;
+                }
+                url = `${BASE_URL}/auth/login`;
+                body = { identifier, password };
             }
 
             if (loginSubmitBtn) {
                 loginSubmitBtn.disabled = true;
-                loginSubmitBtn.textContent = "Entering...";
+                loginSubmitBtn.textContent = "Please wait...";
             }
             if (loginErrorEl) loginErrorEl.textContent = "";
 
             try {
-                const data = await fetchJsonWithDetail(`${BASE_URL}/participants`, {
+                const data = await fetchJsonWithDetail(url, {
                     method: "POST",
                     headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({
-                        name,
-                        email: (loginEmailInput?.value || "").trim() || null,
-                    }),
+                    body: JSON.stringify(body),
                 });
-
-                participantId = data.participant_id;
-                participantName = name;
-                sessionStorage.setItem("fsp_participant_id", participantId);
-                sessionStorage.setItem("fsp_participant_name", participantName);
+                setAuth(data.token, data.account);
                 unlockApp();
                 addNotification(`Welcome, ${participantName}.`, "success");
             } catch (err) {
                 console.error(err);
                 if (loginErrorEl) {
-                    loginErrorEl.textContent = "Login failed: " + err.message;
+                    loginErrorEl.textContent = (loginMode === "register" ? "Registration" : "Login") + " failed: " + err.message;
                 }
             } finally {
                 if (loginSubmitBtn) {
                     loginSubmitBtn.disabled = false;
-                    loginSubmitBtn.textContent = "Enter Game";
                 }
+                applyLoginMode();
             }
         });
     }
@@ -630,8 +739,21 @@ document.addEventListener("DOMContentLoaded", () => {
      * Error with HTTP status and detail message if request fails
      */
     async function fetchJsonWithDetail(url, options = {}) {
-        const response = await fetch(url, options);
+        // Attach the bearer token to every request.
+        const mergedOptions = {
+            ...options,
+            headers: { ...authHeaders(), ...(options.headers || {}) },
+        };
+        const response = await fetch(url, mergedOptions);
         const text = await response.text(); // Read body once
+
+        if (response.status === 401) {
+            // Token missing/expired/account-gone: clear and send back to login.
+            clearAuth();
+            document.body.classList.add("app-locked");
+            if (loginScreenEl) loginScreenEl.classList.remove("hidden-section");
+            throw new Error("Your session expired. Please log in again.");
+        }
 
         if (!response.ok) {
             let detail = text;

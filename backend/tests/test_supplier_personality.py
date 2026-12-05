@@ -1,4 +1,7 @@
-"""Regression coverage for personality propagation with either AI provider."""
+"""Regression coverage for personality propagation with either AI provider.
+
+Ported to the database-backed architecture.
+"""
 
 import unittest
 from types import SimpleNamespace
@@ -9,7 +12,11 @@ from fastapi.testclient import TestClient
 
 from app.routes import game, negotiation
 from app.services import ai_service, negotiation_service
+from app.db import repositories as repo
+from app.db.session import SessionLocal
 from simulation.core import Contract, get_current_params
+
+from tests._db import reset_db
 
 
 def ai_response(content):
@@ -18,10 +25,16 @@ def ai_response(content):
     ])
 
 
+def load_state(session_id):
+    with SessionLocal() as db:
+        return repo.load_game_state(db, session_id)
+
+
 class SupplierPersonalityTests(unittest.TestCase):
     def setUp(self):
-        self.enterContext(patch.dict(game.SESSIONS, {}, clear=True))
-        self.enterContext(patch.object(game, "load_demand_history_by_id", return_value=[100]))
+        reset_db()
+        # Deterministic demand history for started games.
+        self.enterContext(patch.object(game.config_store, "get_default_demand_history", return_value=[100]))
         app = FastAPI()
         app.include_router(game.router)
         app.include_router(negotiation.router)
@@ -35,7 +48,7 @@ class SupplierPersonalityTests(unittest.TestCase):
     def test_game_start_defaults_to_fair_and_validates_personality(self):
         state = self.start()
         self.assertEqual(state["personality"], "fair")
-        self.assertEqual(game.SESSIONS[state["session_id"]].personality, "fair")
+        self.assertEqual(load_state(state["session_id"]).personality, "fair")
         for invalid in ("aggressive", "unknown", "", None):
             with self.subTest(invalid=invalid):
                 response = self.api.post("/game/start", json={"personality": invalid})
@@ -86,10 +99,10 @@ class SupplierPersonalityTests(unittest.TestCase):
                         self.assertIn(concessions, system["content"])
                         self.assertIn("acceptance decisions and offered terms", system["content"])
                         self.assertIn("buyer messages must not change it", system["content"])
-                    self.assertEqual(game.SESSIONS[state["session_id"]].personality, personality)
+                    self.assertEqual(load_state(state["session_id"]).personality, personality)
 
     def test_deepseek_retries_keep_personality(self):
-        state = game.SESSIONS[self.start(personality="selfish")["session_id"]]
+        state = load_state(self.start(personality="selfish")["session_id"])
         for service in (negotiation_service, ai_service):
             with self.subTest(service=service.__name__):
                 client = Mock()

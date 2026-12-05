@@ -4,9 +4,18 @@ __pycache__/
 
 # Virtual environments
 venv/
+.venv/
 
 # Environment variables
 .env
 
-# Local runtime data collected by the deployed app
+# Local runtime data collected by the deployed app (legacy JSONL)
 storage/
+
+# Logs
+logs/
+*.log
+
+# Local SQLite databases (if used for quick dev/tests)
+*.db
+*.sqlite3

@@ -2,18 +2,60 @@
 Main FastAPI application entry point.
 """
 
+import logging
+import uuid
+from contextlib import asynccontextmanager
 from typing import Dict, Any
-from fastapi import FastAPI
+
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+
+# Logging must be configured before anything logs.
+from app.logging_config import configure_logging
+configure_logging()
 
 # Import routes
 from app.routes import game, negotiation, config, participants, records
+from app.auth import routes as auth_routes
 
 # Import services to initialize them
 from app.services.ai_service import openai_client, deepseek_client, ai_provider
 from app.services.config_service import load_negotiation_config
 
-app = FastAPI(title="Fashion Supply Chain", version="0.1.0")
+from app.core.settings import settings
+from app.db.base import Base
+from app.db.session import engine, SessionLocal
+# Import models so metadata is populated before create_all.
+from app.db import models as _models  # noqa: F401
+from app.services import config_store
+
+logger = logging.getLogger("urp.startup")
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # Dev convenience: create tables from metadata. In production use Alembic
+    # (`alembic upgrade head`) and set AUTO_CREATE_TABLES=false.
+    if settings.auto_create_tables:
+        Base.metadata.create_all(bind=engine)
+        logger.info("Ensured database tables exist (auto_create_tables=true)")
+
+    # Seed the global config singletons from files if the DB is empty.
+    db = SessionLocal()
+    try:
+        config_store.ensure_seeded(db)
+        logger.info("Config singletons seeded/verified")
+    except Exception:
+        logger.exception("Failed to seed config singletons")
+    finally:
+        db.close()
+
+    # Legacy file-based negotiation config cache (fallback path).
+    load_negotiation_config()
+    yield
+
+
+app = FastAPI(title="Fashion Supply Chain", version="0.2.0", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
@@ -22,6 +64,29 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+@app.middleware("http")
+async def access_log_middleware(request: Request, call_next):
+    """Attach a correlation id and log each request."""
+    request_id = request.headers.get("X-Request-ID") or uuid.uuid4().hex[:12]
+    access_logger = logging.getLogger("urp.access")
+    try:
+        response = await call_next(request)
+    except Exception:
+        access_logger.exception(
+            "request_failed",
+            extra={"extra": {"request_id": request_id, "method": request.method,
+                             "path": request.url.path}},
+        )
+        raise
+    access_logger.info(
+        "request",
+        extra={"extra": {"request_id": request_id, "method": request.method,
+                         "path": request.url.path, "status": response.status_code}},
+    )
+    response.headers["X-Request-ID"] = request_id
+    return response
 
 # Health check routes
 @app.get("/")
@@ -226,18 +291,17 @@ def ai_status_check() -> Dict[str, Any]:
 
 
 # Register other routes
+app.include_router(auth_routes.router)
 app.include_router(game.router)
 app.include_router(negotiation.router)
 app.include_router(config.router)
 app.include_router(participants.router)
 app.include_router(records.router)
-# Himadri Change
+# Himadri Change — also expose everything under /api (CloudFront routes /api here)
+app.include_router(auth_routes.router, prefix="/api")
 app.include_router(game.router, prefix="/api")
 app.include_router(negotiation.router, prefix="/api")
 app.include_router(config.router, prefix="/api")
 app.include_router(participants.router, prefix="/api")
 app.include_router(records.router, prefix="/api")
 
-# Load config on startup
-load_negotiation_config()
-    

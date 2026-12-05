@@ -37,6 +37,44 @@ class ParticipantCreateResponse(BaseModel):
 
 
 # ============================================================================
+# Authentication Schemas
+# ============================================================================
+
+class RegisterRequest(BaseModel):
+    """Create a password-protected learner (or instructor) account."""
+    name: str
+    password: str = Field(min_length=6)
+    email: str | None = None
+    student_id: str | None = None
+    section: str | None = None
+    # Instructor accounts can only be created with the correct instructor code
+    # (checked in the route); students leave this blank.
+    instructor_code: str | None = None
+
+
+class LoginRequest(BaseModel):
+    """Log in with email or student_id plus password."""
+    identifier: str  # email or student_id
+    password: str
+
+
+class AccountData(BaseModel):
+    """Public account info returned to the frontend (never the password hash)."""
+    id: str
+    role: str
+    name: str
+    email: str | None = None
+    student_id: str | None = None
+    section: str | None = None
+
+
+class AuthResponse(BaseModel):
+    """Issued on successful register/login."""
+    token: str
+    account: AccountData
+
+
+# ============================================================================
 # Configuration Schemas
 # ============================================================================
 

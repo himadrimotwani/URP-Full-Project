@@ -14,6 +14,31 @@ from dotenv import load_dotenv
 from simulation.core import Contract, GameState, get_current_params, get_current_history
 from simulation.supplier_personality import personality_prompt
 from app.services.config_service import load_negotiation_config
+from app.schemas import NegotiationConfigData
+
+
+def _params_for(game_state: GameState | None):
+    """Prefer the game's snapshotted economic params; fall back to globals."""
+    if game_state is not None and getattr(game_state, "economic_params", None) is not None:
+        return game_state.economic_params
+    return get_current_params()
+
+
+def _history_for(game_state: GameState | None):
+    if game_state is not None and getattr(game_state, "historical_demands", None):
+        return list(game_state.historical_demands)
+    return get_current_history()
+
+
+def _neg_config_for(game_state: GameState | None) -> NegotiationConfigData:
+    """Prefer the game's snapshotted negotiation config; fall back to globals."""
+    cfg = getattr(game_state, "negotiation_config", None) if game_state is not None else None
+    if cfg:
+        try:
+            return NegotiationConfigData(**cfg)
+        except Exception:
+            pass
+    return load_negotiation_config()
 
 # ============================================================================
 # AI Client Initialization
@@ -266,10 +291,10 @@ def generate_chat_response(
             "draft_contract": None
         }
     
-    # Build system prompt with game context
-    params = get_current_params()
-    history = get_current_history()
-    
+    # Build system prompt with game context (prefer this game's snapshot)
+    params = _params_for(game_state)
+    history = _history_for(game_state)
+
     # Calculate demand statistics
     if history:
         demand_min = min(history)
@@ -290,9 +315,9 @@ Current Game Status:
 - Current round: {game_state.round_number}
 """
     
-    # Get negotiation config
-    neg_config = load_negotiation_config()
-    
+    # Get negotiation config (prefer this game's snapshot)
+    neg_config = _neg_config_for(game_state)
+
     # Get the fixed contract type (cannot be changed)
     fixed_contract_type = initial_contract_type or "buyback"
     
@@ -465,9 +490,9 @@ a contract; a chat message does not activate it."""
         draft_contract = None
         if json_contract:
             try:
-                params = get_current_params()
-                neg_config = load_negotiation_config()
-                
+                params = _params_for(game_state)
+                neg_config = _neg_config_for(game_state)
+
                 # Handle both "contract_length" and "length" keys for backward compatibility
                 contract_length = json_contract.get("contract_length", json_contract.get("length"))
                 contract_type_to_use = initial_ct or "buyback"

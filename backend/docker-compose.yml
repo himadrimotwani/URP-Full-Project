@@ -1,0 +1,27 @@
+# Local development Postgres for the URP backend.
+#   docker compose up -d
+# Then point the app at it (this matches the default DATABASE_URL in settings):
+#   DATABASE_URL=postgresql+psycopg://urp:urp@localhost:5432/urp
+#
+# Data persists in the named volume `urp_pgdata` across restarts. Remove it with
+#   docker compose down -v
+services:
+  db:
+    image: postgres:16
+    container_name: urp-postgres
+    environment:
+      POSTGRES_USER: urp
+      POSTGRES_PASSWORD: urp
+      POSTGRES_DB: urp
+    ports:
+      - "5432:5432"
+    volumes:
+      - urp_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U urp"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  urp_pgdata:

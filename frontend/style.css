@@ -304,7 +304,29 @@ body.app-locked .tab-content {
 
 .tab-bar-left, .tab-bar-right { flex: 1; position: relative; }
 .tab-bar-center { flex: 2; display: flex; justify-content: center; gap: 4px; position: relative; }
-.tab-bar-right  { display: flex; justify-content: flex-end; align-items: center; }
+.tab-bar-right  { display: flex; justify-content: flex-end; align-items: center; gap: 10px; }
+.account-name {
+  color: rgba(255, 255, 255, .85);
+  font-size: .82rem;
+  white-space: nowrap;
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.logout-btn {
+  background: transparent;
+  color: rgba(255, 255, 255, .85);
+  border: 1px solid rgba(255, 255, 255, .35);
+  border-radius: 6px;
+  padding: 4px 10px;
+  font-size: .8rem;
+  cursor: pointer;
+  transition: background .15s, border-color .15s;
+}
+.logout-btn:hover { background: rgba(255, 255, 255, .15); border-color: rgba(255, 255, 255, .6); }
+/* Hidden until logged in (toggled from JS). */
+body.app-locked .account-name,
+body.app-locked .logout-btn { display: none; }
 .app-brand {
   color: #fff;
   font-size: .9rem;

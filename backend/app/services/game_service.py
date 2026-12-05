@@ -2,7 +2,6 @@
 Game service functions for converting data structures and checking game state.
 """
 
-from typing import Dict
 from simulation.core import GameState, Contract, RoundSummary, RoundOutput
 from app.schemas import (
     ContractData,
@@ -16,8 +15,9 @@ from app.schemas import (
 from simulation.core import get_current_params, get_current_history
 import statistics
 
-# Global session storage - all game sessions are stored here
-SESSIONS: Dict[str, GameState] = {}
+# NOTE: Active game state is no longer held in-process. It lives in the
+# database (see app/db/repositories.py and app/db/models.py:GameSession) so
+# games survive restarts. This module now only holds pure conversion helpers.
 
 
 def is_game_over(state: GameState) -> bool:
